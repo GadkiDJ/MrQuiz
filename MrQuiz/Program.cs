@@ -1,9 +1,10 @@
-﻿using Telegram.Bot;
-using Telegram.Bot.Types;
-using Telegram.Bot.Types.ReplyMarkups;
+﻿using Microsoft.Extensions.Configuration;
 using MrQuiz.Services;
 using System.Collections.Concurrent;
-using Microsoft.Extensions.Configuration;
+using System.Text;
+using Telegram.Bot;
+using Telegram.Bot.Types;
+using Telegram.Bot.Types.ReplyMarkups;
 
 namespace MrQuiz
 {
@@ -81,7 +82,7 @@ namespace MrQuiz
                             }
                             else if (update.CallbackQuery is { } callback && callback.Message != null)
                             {
-                                await HandleCallbackQuery(client, callback, token);
+                                await HandleCallbackQuery(client, callback, db, token);
                             }
                         }
                         catch (Exception ex)
@@ -187,7 +188,7 @@ namespace MrQuiz
                             cancellationToken: token);
 
                         await Task.Delay(1000, token);
-                        await ShowQuestion(client, chatId, activeQuiz, token);
+                        await ShowQuestion(client, chatId, activeQuiz,db, token);
                     }
                     catch (Exception ex)
                     {
@@ -258,20 +259,55 @@ namespace MrQuiz
                     break;
 
                 case "/stats":
+                    int score = db.GetScore(message.Chat.Id);
+                    if (score > 0)
                     await client.SendMessage(
-                        chatId: message.Chat.Id,
-                        text: $"📊 Твоя статистика пока пуста\nСоздай свой первый квиз командой /quiz!",
-                        cancellationToken: token);
+                        message.Chat.Id,                    
+                        $"🏅 Ваш счёт: {score}"
+                    );
+                    else
+                        await client.SendMessage(
+                        message.Chat.Id,
+                        $"📊Ваша статистика пока пуста"
+                    );
                     break;
+                case "/top":
+                    {
+                        var top = db.GetTopPlayers();
+
+                        if (top.Count == 0)
+                        {
+                            await client.SendMessage(
+                                message.Chat.Id,
+                                "Пока нет лидеров 😴"
+                            );
+                            return;
+                        }
+
+                        var sb = new StringBuilder();
+                        sb.AppendLine("🏆 Топ игроков:\n");
+
+                        for (int i = 0; i < top.Count; i++)
+                        {
+                            sb.AppendLine(
+                                $"{i + 1}. {top[i].Username} — {top[i].Score}"
+                            );
+                        }
+
+                        await client.SendMessage(message.Chat.Id, sb.ToString());
+                        break;
+                    }
+
 
                 case "/help":
                     await client.SendMessage(
                         chatId: message.Chat.Id,
-                        text: $"ℹ️ *Помощь*\n\n" +
+                        text: $"ℹ️ Помощь\n\n" +
                               "/start - Начать работу с ботом\n" +
                               "/quiz - Создать новый квиз\n" +
                               "/stop - остановить квиз\n" +
                               "/stats - Показать статистику\n" +
+                              "/top - Показать лучших игроков\n" +
                               "/report - Связь с разработчиком\n" +
                               "/help - Показать это сообщение",
                         parseMode: Telegram.Bot.Types.Enums.ParseMode.Markdown,
@@ -313,11 +349,12 @@ namespace MrQuiz
                     {
                         await client.SendMessage(
                             chatId: chatId,
-                            text: $"ℹ️ *Помощь*\n\n" +
+                            text: $"ℹ️ Помощь\n\n" +
                               "/start - Начать работу с ботом\n" +
                               "/quiz - Создать новый квиз\n" +
                               "/stop - остановить квиз\n" +
                               "/stats - Показать статистику\n" +
+                              "/top - Показать лучших игроков\n" +
                               "/report - Связь с разработчиком\n" +
                               "/help - Показать это сообщение",
                             cancellationToken: token);
@@ -330,10 +367,16 @@ namespace MrQuiz
             ITelegramBotClient client,
             long chatId,
             ActiveQuiz quiz,
+            DatabaseService db,
             CancellationToken token)
         {
             if (quiz.CurrentQuestionIndex >= quiz.Questions.Count)
             {
+                int points = ScoreCalculator.Calculate(
+                quiz.Questions.Count,
+                quiz.Score);
+                db.AddScore(chatId, points);
+
                 await client.SendMessage(
                     chatId: chatId,
                     text: $"🎉 *Квиз завершен!*\n\n" +
@@ -376,6 +419,7 @@ namespace MrQuiz
         private static async Task HandleCallbackQuery(
             ITelegramBotClient client,
             CallbackQuery callback,
+            DatabaseService db,
             CancellationToken token)
         {
             long chatId = callback.Message!.Chat.Id;
@@ -438,18 +482,11 @@ namespace MrQuiz
                             $"❌ *Неверно*\nПравильный ответ: {correctAnswer}",
                         parseMode: Telegram.Bot.Types.Enums.ParseMode.Markdown,
                         cancellationToken: token);
-
-                    Console.WriteLine($"Вопрос: {question.Question}");
-                    Console.WriteLine($"Варианты: {string.Join(" | ", question.Options)}");
-                    Console.WriteLine($"Правильный индекс в данных: {question.CorrectIndex}");
-                    Console.WriteLine($"Правильный ответ: {question.Options[question.CorrectIndex]}");
-                    Console.WriteLine($"Выбранный индекс: {answerIndex}");
-                    Console.WriteLine($"Выбранный ответ: {question.Options[answerIndex]}");
-                    quiz.CurrentQuestionIndex++;
+                        quiz.CurrentQuestionIndex++;
 
                     await Task.Delay(1500, token);
 
-                    await ShowQuestion(client, chatId, quiz, token);
+                    await ShowQuestion(client, chatId, quiz, db, token);
                 }
             }
         }

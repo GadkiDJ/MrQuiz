@@ -69,7 +69,7 @@ namespace MrQuiz.Services
                 },
                 generationConfig = new
                 {
-                    temperature = 0.7,
+                    temperature = 0.6,
                     maxOutputTokens = 12000,
                     topP = 0.95,
                     topK = 40
